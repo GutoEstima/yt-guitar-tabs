@@ -13,6 +13,8 @@ import { mountVideoSeek } from './video-seek.js';
 
 const byId = id => document.getElementById(id);
 mountSnow(byId('snow-toggle'));
+// The desktop app serves /api/local; show its studio link there only.
+fetch('/api/local/status').then(r => { if (r.ok) byId('studio-link').hidden = false; }).catch(() => {});
 const updateCost = mountCost();
 const updateAnalysis = mountAnalysis();
 const video = byId('video');
@@ -404,11 +406,13 @@ async function load(songs, context) {
     return pitch;
   });
   for (const link of byId('exports').querySelectorAll('a[data-file]')) {
-    const file = link.dataset.file;
+    // Local library songs can map an export to another file name (e.g. an imported .gp3).
+    const file = song.files?.[link.dataset.file] ?? link.dataset.file;
+    link.hidden = Boolean(song.files) && !song.files[link.dataset.file];
     link.href = (song.downloads || '/songs/' + song.id) + '/' + file;
     if (file !== 'tab.txt') link.download = song.title + '.' + file.split('.').pop();
   }
-  if (!song.job && !song.syntheticDemo && !song.analysis) selectRecheck = mountRecheck(song.id, describeGrip, timestamp, seek, signal);
+  if (!song.job && !song.syntheticDemo && !song.analysis && !song.local) selectRecheck = mountRecheck(song.id, describeGrip, timestamp, seek, signal);
   staff = mountScore(byId('sheet'), score, seek, signal, song.christmasHighlights);
   update();
   if (Number.isFinite(startAt) && startAt > 0 && startAt <= score.duration) {

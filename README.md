@@ -8,6 +8,10 @@ Follow a guitar performance on a synchronized six- or seven-string score. Swipe 
 
 Have a feature request? [Reach out to me on X](https://x.com/swaglord__420). If you’ve already built it, [open a pull request](https://github.com/Robinnnnn/yt-guitar-tabs/compare).
 
+## App para Windows
+
+Este fork tem um app para Windows com importação de Guitar Pro sincronizada automaticamente e transcrição com Basic Pitch. Veja [docs/desktop.md](docs/desktop.md).
+
 ## Run the player
 
 Use Node.js 22 or later, npm and Python 3. The build creates scrub audio, video previews and per-note dynamics for the bundled exercise.

@@ -1,0 +1,38 @@
+name: App Windows
+on:
+  push:
+    branches: [main]
+    paths: [desktop/**, estudio/**, public/**, scripts/build-desktop.mjs, package.json, package-lock.json, .github/workflows/desktop.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: desktop-release
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: npm ci
+      - run: npm run test:estudio
+      - run: npm run build:exe
+      - name: Publicar na release "app"
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Baixe o YTGuitarTabs.exe e abra. Na primeira vez o app baixa o yt-dlp, o FFmpeg e o Deno. Gerado do commit ${GITHUB_SHA::7}."
+          if gh release view app >/dev/null 2>&1; then
+            gh release edit app --notes "$notes"
+          else
+            gh release create app --target "$GITHUB_SHA" --title "YT Guitar Tabs para Windows" --notes "$notes" --latest
+          fi
+          gh release upload app dist/YTGuitarTabs.exe --clobber

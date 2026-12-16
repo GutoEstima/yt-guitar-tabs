@@ -46,3 +46,12 @@ public/nocturne/dynamics.json
 *.wav
 *.mid
 *.gp5
+
+# Desktop app build outputs
+/dist/
+/desktop/entry.generated.js
+/public/estudio/app.js
+/public/estudio/app.js.LEGAL.txt
+/public/estudio/sync-worker.js
+/public/estudio/chunks/
+/public/estudio/model/

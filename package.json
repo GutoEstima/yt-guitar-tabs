@@ -11,9 +11,14 @@
     "deploy": "wrangler deploy --containers-rollout none",
     "pretest": "cmp .agents/skills/yt-guitar-tabs/SKILL.md public/local/SKILL.md && python3 scripts/build-runner-release.py",
     "predeploy": "python3 scripts/build-runner-release.py",
-    "deploy:image": "python3 scripts/build-runner-release.py && wrangler deploy"
+    "deploy:image": "python3 scripts/build-runner-release.py && wrangler deploy",
+    "desktop": "node scripts/build-desktop.mjs && node desktop/dev.js",
+    "build:exe": "node scripts/build-desktop.mjs --exe",
+    "test:estudio": "node --test estudio/test/*.test.mjs"
   },
   "dependencies": {
+    "@coderline/alphatab": "^1.9.0",
+    "@spotify/basic-pitch": "^1.0.1",
     "serve-static": "^2.2.1"
   },
   "engines": {
@@ -21,6 +26,7 @@
   },
   "devDependencies": {
     "@ffmpeg-installer/ffmpeg": "1.1.0",
+    "esbuild": "^0.28.2",
     "miniflare": "5.20261207.1",
     "wrangler": "4.172.1"
   }

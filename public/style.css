@@ -333,3 +333,6 @@ video:-webkit-full-screen{object-fit:contain;background:#171614}
 .workspace[data-draft] #job-steps li::before{background:#f8eee9}
 .workspace[data-draft] #job-steps li:is([data-state=complete],[aria-current=step])::before{background:var(--step-ink)}
 @media(max-width:620px){.workspace[data-draft] #review{flex:0 0 auto;max-height:38dvh}}
+/* Desktop app: link to the local studio next to the snow toggle. */
+#studio-link{position:absolute;inset-inline-end:calc(var(--gutter) + 50px);top:50%;transform:translateY(-50%);font-size:13px;color:var(--accent)}
+.song-nav:has(#studio-link:not([hidden])) .song-heading{padding-inline-end:120px}

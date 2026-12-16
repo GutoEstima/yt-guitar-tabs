@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <title>Estúdio · YT Guitar Tabs</title>
+  <link rel="stylesheet" href="/estudio/style.css">
+</head>
+<body>
+  <main>
+    <header class="top">
+      <div>
+        <p class="eyebrow">YT Guitar Tabs</p>
+        <h1>Estúdio</h1>
+      </div>
+      <a class="button ghost" href="/">Abrir o player</a>
+    </header>
+
+    <section class="panel" aria-labelledby="new-title">
+      <h2 id="new-title">Nova música</h2>
+      <form id="video-form" class="row">
+        <label class="grow">
+          <span>Link do YouTube</span>
+          <input id="video-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/…" required>
+        </label>
+        <button class="button" id="video-button" type="submit">Baixar vídeo</button>
+      </form>
+      <div id="video-progress" class="progress" hidden><div class="bar"><i></i></div><p></p></div>
+      <p id="video-error" class="error" role="alert" hidden></p>
+
+      <div id="song-setup" hidden>
+        <div class="video-card">
+          <img id="poster" alt="">
+          <div class="grow fields">
+            <label><span>Título</span><input id="song-title" type="text"></label>
+            <label><span>Artista</span><input id="song-artist" type="text"></label>
+            <p class="muted" id="video-duration"></p>
+          </div>
+        </div>
+
+        <div class="choices" role="tablist" aria-label="Origem da tab">
+          <button type="button" role="tab" id="tab-gp" aria-selected="true" aria-controls="panel-gp">Tenho o arquivo Guitar Pro</button>
+          <button type="button" role="tab" id="tab-ai" aria-selected="false" aria-controls="panel-ai">Transcrever automaticamente</button>
+        </div>
+
+        <div id="panel-gp" role="tabpanel" aria-labelledby="tab-gp">
+          <label class="file">
+            <span>Arquivo .gp3, .gp4 ou .gp5</span>
+            <input id="gp-file" type="file" accept=".gp3,.gp4,.gp5">
+          </label>
+          <div id="gp-options" hidden>
+            <label><span>Faixa da tab</span><select id="gp-track"></select></label>
+            <label class="check"><input type="checkbox" id="gp-band"> O vídeo tem a banda toda (usar todas as faixas para sincronizar)</label>
+            <button class="button" id="gp-sync" type="button">Sincronizar com o vídeo e salvar</button>
+          </div>
+        </div>
+
+        <div id="panel-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
+          <p class="muted">O Basic Pitch detecta as notas no seu computador e escolhe corda e traste de cada uma. Funciona melhor com violão ou guitarra solo. Depois você pode pedir uma revisão por IA (OpenRouter, paga com seus créditos).</p>
+          <button class="button" id="ai-run" type="button">Transcrever e salvar</button>
+        </div>
+
+        <div id="work-progress" class="progress" hidden><div class="bar"><i></i></div><p></p></div>
+        <p id="work-error" class="error" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="library-title">
+      <h2 id="library-title">Biblioteca</h2>
+      <p id="library-empty" class="muted">Nenhuma música ainda. Comece colando um link acima.</p>
+      <ul id="library" class="library"></ul>
+    </section>
+
+    <section class="panel" aria-labelledby="settings-title">
+      <h2 id="settings-title">Configurações</h2>
+      <form id="key-form" class="row">
+        <label class="grow">
+          <span>Chave do OpenRouter (para a revisão por IA)</span>
+          <input id="key" type="password" autocomplete="off" placeholder="sk-or-…">
+        </label>
+        <button class="button" type="submit">Salvar chave</button>
+      </form>
+      <p id="key-status" class="muted"></p>
+      <p class="muted small" id="data-dir"></p>
+    </section>
+  </main>
+  <template id="song-row">
+    <li>
+      <div class="song-head">
+        <div class="grow">
+          <a class="song-title"></a>
+          <p class="muted small song-info"></p>
+        </div>
+        <a class="button small play">Tocar</a>
+      </div>
+      <div class="song-actions">
+        <button type="button" class="link shift-open">Ajustar sincronia</button>
+        <button type="button" class="link review-open">Revisar com IA</button>
+        <button type="button" class="link danger delete">Excluir</button>
+      </div>
+      <div class="shift" hidden>
+        <p class="small">Se a tab estiver adiantada ou atrasada em relação ao vídeo, mova tudo de uma vez:</p>
+        <div class="row tight">
+          <button type="button" class="button small ghost" data-shift="-100">−100 ms</button>
+          <button type="button" class="button small ghost" data-shift="-20">−20 ms</button>
+          <button type="button" class="button small ghost" data-shift="20">+20 ms</button>
+          <button type="button" class="button small ghost" data-shift="100">+100 ms</button>
+        </div>
+      </div>
+      <div class="review" hidden>
+        <p class="small review-estimate"></p>
+        <div class="row tight">
+          <button type="button" class="button small" data-passes="1">1 passada</button>
+          <button type="button" class="button small ghost" data-passes="2">2 passadas (mais precisa)</button>
+        </div>
+      </div>
+      <div class="progress row-progress" hidden><div class="bar"><i></i></div><p></p></div>
+      <p class="error row-error" role="alert" hidden></p>
+    </li>
+  </template>
+  <script type="module" src="/estudio/app.js"></script>
+</body>
+</html>
