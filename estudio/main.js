@@ -59,14 +59,14 @@ async function loadAudio(videoId) {
   return decodeWav(await response.arrayBuffer());
 }
 
-function alignInWorker(input, progress) {
+function runWorker(name, input, progress) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker('/estudio/sync-worker.js', {type: 'module'});
+    const worker = new Worker('/estudio/' + name + '.js', {type: 'module'});
     worker.onmessage = ({data}) => {
-      if (data.type === 'progress') progress.show(data.message, data.progress);
-      else { worker.terminate(); data.type === 'done' ? resolve(data.result) : reject(new Error(data.message)); }
+      if (data?.type === 'progress') progress.show(data.message, data.progress);
+      else if (data?.type === 'done' || data?.type === 'error') { worker.terminate(); data.type === 'done' ? resolve(data.result) : reject(new Error(data.message)); }
     };
-    worker.onerror = event => { worker.terminate(); reject(new Error(event.message || 'Falha no alinhamento')); };
+    worker.onerror = event => { worker.terminate(); reject(new Error(event.message || 'Falha no processamento')); };
     worker.postMessage(input, [input.audio.buffer]);
   });
 }
@@ -162,7 +162,7 @@ $('gp-sync').addEventListener('click', async () => {
       : played.notes;
     workProgress.show('Carregando o áudio', 0);
     const {audio, sampleRate} = await loadAudio(video.videoId);
-    const aligned = await alignInWorker({audio, rate: sampleRate, notes: played.notes, bars: played.bars, duration: played.duration, guideNotes: guide}, workProgress);
+    const aligned = await runWorker('sync-worker', {audio, rate: sampleRate, notes: played.notes, bars: played.bars, duration: played.duration, guideNotes: guide}, workProgress);
     workProgress.show('Salvando', 1);
     const title = $('song-title').value.trim() || video.title;
     const artist = $('song-artist').value.trim();
@@ -195,15 +195,11 @@ $('ai-run').addEventListener('click', async () => {
     workProgress.show('Carregando o áudio', 0);
     const {audio, sampleRate} = await loadAudio(video.videoId);
     if (sampleRate !== 22050) throw new Error('Áudio em formato inesperado.');
+    const duration = video.duration || audio.length / sampleRate;
     workProgress.show('Carregando o detector de notas', 0);
-    const {detectNotes, notesToEvents} = await import('./lib/transcribe.js');
-    const notes = await detectNotes(audio, '/estudio/model/model.json', p => workProgress.show('Detectando as notas', p));
-    if (!notes.length) throw new Error('Nenhuma nota foi detectada no vídeo.');
-    workProgress.show('Escolhendo cordas e trastes', 1);
-    const events = notesToEvents(notes, STANDARD);
+    const {events} = await runWorker('transcribe-worker', {audio, modelUrl: '/estudio/model/model.json', tuning: STANDARD}, workProgress);
     const title = $('song-title').value.trim() || video.title;
     const artist = $('song-artist').value.trim();
-    const duration = video.duration || audio.length / sampleRate;
     const score = buildScore({title, artist, source: 'https://youtu.be/' + video.videoId, duration, tuning: STANDARD, events});
     const {id} = await api('/api/local/songs', {method: 'POST'});
     const gp = guitarProFile(alphaTab, score, STANDARD, 0);

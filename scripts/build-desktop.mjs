@@ -12,8 +12,9 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const out = join(root, 'public/estudio');
 const require = createRequire(import.meta.url);
 
+rmSync(join(out, 'chunks'), {recursive: true, force: true});
 await build({
-  entryPoints: {app: join(root, 'estudio/main.js'), 'sync-worker': join(root, 'estudio/sync-worker.js')},
+  entryPoints: {app: join(root, 'estudio/main.js'), 'sync-worker': join(root, 'estudio/sync-worker.js'), 'transcribe-worker': join(root, 'estudio/transcribe-worker.js')},
   outdir: out, bundle: true, format: 'esm', splitting: true, minify: true, target: 'es2022',
   chunkNames: 'chunks/[name]-[hash]', logLevel: 'warning', legalComments: 'linked',
   define: {'process.env.NODE_ENV': '"production"'},

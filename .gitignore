@@ -55,3 +55,4 @@ public/nocturne/dynamics.json
 /public/estudio/sync-worker.js
 /public/estudio/chunks/
 /public/estudio/model/
+/public/estudio/transcribe-worker.js
