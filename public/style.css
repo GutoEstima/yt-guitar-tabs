@@ -336,3 +336,6 @@ video:-webkit-full-screen{object-fit:contain;background:#171614}
 /* Desktop app: link to the local studio next to the snow toggle. */
 #studio-link{position:absolute;inset-inline-end:calc(var(--gutter) + 50px);top:50%;transform:translateY(-50%);font-size:13px;color:var(--accent)}
 .song-nav:has(#studio-link:not([hidden])) .song-heading{padding-inline-end:120px}
+/* Desktop app: pick which guitar of a multi-track transcription to show. */
+.track-pick{display:inline-flex;align-items:center;gap:6px}
+#track-select{font:inherit;color:var(--accent);background:transparent;border:1px solid var(--rule, #d8d2c5);padding:1px 4px;max-width:180px}

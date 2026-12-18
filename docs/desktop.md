@@ -23,7 +23,13 @@ Abra pelo link **Estúdio** no player ou em `http://localhost:4188/estudio/`.
      O app une repetições como o Guitar Pro toca, alinha a partitura ao áudio (cromagrama + DTW) e encaixa cada ataque
      no início real da nota. Se o vídeo tem banda completa, marque a opção para usar todas as faixas na sincronização.
    - **Transcrever automaticamente**: o Basic Pitch (Spotify) detecta as notas no seu computador e o mapeador de
-     braço escolhe corda e traste.
+     braço escolhe corda e traste. Com **Separar as guitarras** marcado (padrão):
+     1. O Demucs 6s (Meta, via onnxruntime-web com WebGPU, ou WebAssembly sem GPU) isola as guitarras de voz,
+        baixo, bateria e teclado. O modelo (285 MB) é baixado do Hugging Face na primeira vez para
+        `%LOCALAPPDATA%\YTGuitarTabs\models`; se o download falhar, dá para escolher o arquivo manualmente.
+     2. Se as guitarras estão em lados opostos do estéreo, cada lado vira uma faixa. Se não, as notas são divididas
+        por registro: base (riffs e acordes graves) e solo (melodias agudas).
+     3. Cada parte é transcrita, e o player ganha um seletor de faixa, com uma faixa extra "Todas as guitarras".
 3. Na **Biblioteca**:
    - **Ajustar sincronia** move a tab inteira em ±20 ou ±100 ms.
    - **Revisar com IA** (só transcrições) manda cada trecho de 15 s, com áudio e imagens do vídeo, para o GPT-6.3 Astra via
@@ -41,5 +47,6 @@ npm run build:exe      # dist/YTGuitarTabs.exe (precisa do Bun)
 - `estudio/lib/gp.js`: leitura de Guitar Pro com o alphaTab, repetições desenroladas.
 - `estudio/lib/sync.js`: alinhamento automático (DTW multiescala + ajuste por onsets).
 - `estudio/lib/transcribe.js` e `fretboard.js`: Basic Pitch e o mapeador de cordas (port do `runner/engine/fingerings.py`).
+- `estudio/lib/demucs.js`, `split.js` e `roles.js`: separação do stem de guitarra, divisão por estéreo e por registro.
 - `estudio/lib/score.js`: `score.json` do player, ASCII, MIDI e Guitar Pro (`.gp`).
 - `desktop/`: servidor local, download com yt-dlp, revisão via OpenRouter.

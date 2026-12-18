@@ -55,8 +55,8 @@ export function createTools(binDir) {
   };
   let installing = null;
 
-  async function install(onStatus) {
-    const needed = ['yt-dlp', 'ffmpeg', 'deno'].filter(name => !resolve(name));
+  async function install(onStatus, names) {
+    const needed = names.filter(name => !resolve(name));
     if (!needed.length) return;
     if (!windows) throw new Error('Instale ' + needed.join(', ') + ' no sistema para continuar.');
     for (const name of needed) {
@@ -91,10 +91,12 @@ export function createTools(binDir) {
     status() {
       return Object.fromEntries(['yt-dlp', 'ffmpeg', 'ffprobe', 'deno'].map(name => [name, Boolean(resolve(name))]));
     },
-    async ensure(onStatus) {
-      installing ??= install(onStatus).finally(() => { installing = null; });
+    // names: which tools this step needs (downloads only those that are missing).
+    async ensure(onStatus, names = ['yt-dlp', 'ffmpeg', 'deno']) {
+      if (names.every(name => resolve(name) || name === 'deno')) return;
+      installing ??= install(onStatus, names).finally(() => { installing = null; });
       await installing;
-      for (const name of ['yt-dlp', 'ffmpeg']) if (!resolve(name)) throw new Error(name + ' não está disponível');
+      for (const name of names.filter(n => n !== 'deno')) if (!resolve(name)) throw new Error(name + ' não está disponível');
     },
     // Keep yt-dlp current: YouTube changes often and old versions stop working.
     updateYtDlp() {

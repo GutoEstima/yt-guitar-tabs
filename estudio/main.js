@@ -67,18 +67,45 @@ function runWorker(name, input, progress) {
       else if (data?.type === 'done' || data?.type === 'error') { worker.terminate(); data.type === 'done' ? resolve(data.result) : reject(new Error(data.message)); }
     };
     worker.onerror = event => { worker.terminate(); reject(new Error(event.message || 'Falha no processamento')); };
-    worker.postMessage(input, [input.audio.buffer]);
+    worker.postMessage(input, input.audio ? [input.audio.buffer] : []);
   });
 }
 
 // Write score.json, ASCII, MIDI and (optionally) Guitar Pro, then the metadata.
-async function saveSong(id, score, meta, extraFiles = {}) {
+async function saveFiles(base, score, meta, extraFiles = {}) {
   const tuning = meta.tuning || STANDARD;
-  await putFile('/api/local/songs/' + id + '/score.json', JSON.stringify(score));
-  await putFile('/api/local/songs/' + id + '/tab.txt', asciiTab(score, tuning, meta.capo || 0));
-  await putFile('/api/local/songs/' + id + '/performance.mid', midiFile(score, tuning.length));
-  for (const [name, data] of Object.entries(extraFiles)) await putFile('/api/local/songs/' + id + '/' + name, data);
+  await putFile(base + '/score.json', JSON.stringify(score));
+  await putFile(base + '/tab.txt', asciiTab(score, tuning, meta.capo || 0));
+  await putFile(base + '/performance.mid', midiFile(score, tuning.length));
+  for (const [name, data] of Object.entries(extraFiles)) await putFile(base + '/' + name, data);
+}
+
+async function saveSong(id, score, meta, extraFiles = {}) {
+  await saveFiles('/api/local/songs/' + id, score, meta, extraFiles);
   return putJson('/api/local/songs/' + id, meta);
+}
+
+// Several guitars: one folder per track (t0, t1, ...) plus track 0 at the root
+// so older code paths and the library listing keep working.
+async function saveTracks(id, scores, meta, gpFor) {
+  for (const [i, score] of scores.entries()) {
+    const gp = gpFor(score);
+    await saveFiles('/api/local/songs/' + id + '/t' + i, score, meta, gp ? {'tab.gp': gp} : {});
+  }
+  const gp = gpFor(scores[0]);
+  return saveSong(id, scores[0], meta, gp ? {'tab.gp': gp} : {});
+}
+
+async function ensureDemucs(progress) {
+  const status = await api('/api/local/models/demucs');
+  if (status.ready) return;
+  try {
+    const {job} = await api('/api/local/models/demucs', {method: 'POST'});
+    await waitJob(job, progress);
+  } catch (error) {
+    $('model-pick').hidden = false;
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------- new song
@@ -145,7 +172,7 @@ $('gp-file').addEventListener('change', async () => {
 });
 
 function busy(state) {
-  for (const id of ['gp-sync', 'ai-run', 'video-button', 'gp-file']) $(id).disabled = state;
+  for (const id of ['gp-sync', 'ai-run', 'video-button', 'gp-file', 'ai-separate']) $(id).disabled = state;
 }
 
 $('gp-sync').addEventListener('click', async () => {
@@ -187,24 +214,47 @@ $('gp-sync').addEventListener('click', async () => {
   }
 });
 
+$('model-file').addEventListener('change', async () => {
+  const file = $('model-file').files[0];
+  if (!file) return;
+  showError($('work-error'));
+  try {
+    workProgress.show('Copiando o modelo para o app', 0);
+    const result = await api('/api/local/models/demucs', {method: 'PUT', body: file});
+    workProgress.show(result.verified ? 'Modelo pronto' : 'Modelo copiado (versão diferente da esperada; vou tentar usar mesmo assim)', 1);
+    $('model-pick').hidden = true;
+  } catch (error) {
+    workProgress.hide();
+    showError($('work-error'), error);
+  }
+});
+
 $('ai-run').addEventListener('click', async () => {
   if (!video) return;
   showError($('work-error'));
   busy(true);
   try {
-    workProgress.show('Carregando o áudio', 0);
-    const {audio, sampleRate} = await loadAudio(video.videoId);
-    if (sampleRate !== 22050) throw new Error('Áudio em formato inesperado.');
-    const duration = video.duration || audio.length / sampleRate;
-    workProgress.show('Carregando o detector de notas', 0);
-    const {events} = await runWorker('transcribe-worker', {audio, modelUrl: '/estudio/model/model.json', tuning: STANDARD}, workProgress);
+    const separate = $('ai-separate').checked;
+    const input = {separate, videoId: video.videoId, modelUrl: '/api/local/models/demucs.onnx', modelUrlBasicPitch: '/estudio/model/model.json', tuning: STANDARD};
+    let duration = video.duration;
+    if (separate) await ensureDemucs(workProgress);
+    else {
+      workProgress.show('Carregando o áudio', 0);
+      const {audio, sampleRate} = await loadAudio(video.videoId);
+      if (sampleRate !== 22050) throw new Error('Áudio em formato inesperado.');
+      duration ||= audio.length / sampleRate;
+      input.audio = audio;
+    }
+    workProgress.show(separate ? 'Preparando a separação' : 'Carregando o detector de notas', 0);
+    const {tracks} = await runWorker('transcribe-worker', input, workProgress);
+    duration ||= Math.max(...tracks.flatMap(t => t.events.map(e => e.time))) + 2;
     const title = $('song-title').value.trim() || video.title;
     const artist = $('song-artist').value.trim();
-    const score = buildScore({title, artist, source: 'https://youtu.be/' + video.videoId, duration, tuning: STANDARD, events});
+    const scores = tracks.map(track => buildScore({title, artist, source: 'https://youtu.be/' + video.videoId, duration, tuning: STANDARD, events: track.events}));
     const {id} = await api('/api/local/songs', {method: 'POST'});
-    const gp = guitarProFile(alphaTab, score, STANDARD, 0);
-    await saveSong(id, score, {title, artist, videoId: video.videoId, kind: 'transcription', duration, tuning: STANDARD, capo: 0},
-      gp ? {'tab.gp': gp} : {});
+    const meta = {title, artist, videoId: video.videoId, kind: 'transcription', duration, tuning: STANDARD, capo: 0, separated: separate};
+    if (scores.length > 1) meta.tracks = tracks.map(t => t.name);
+    await saveTracks(id, scores, meta, score => guitarProFile(alphaTab, score, STANDARD, 0));
     workProgress.hide();
     location.href = '/?song=' + id;
   } catch (error) {
@@ -223,14 +273,15 @@ function syncLabel(sync) {
 }
 
 async function rewriteScore(song, change) {
-  const score = await api('/library/' + song.id + '/score.json');
-  const next = change(score);
-  const files = {};
-  if (!song.guitarPro) {
-    const gp = guitarProFile(alphaTab, next, song.tuning || STANDARD, song.capo || 0);
-    if (gp) files['tab.gp'] = gp;
+  const gpFor = score => song.guitarPro ? null : guitarProFile(alphaTab, score, song.tuning || STANDARD, song.capo || 0);
+  if (song.tracks?.length > 1) {
+    const scores = [];
+    for (let i = 0; i < song.tracks.length; i++) scores.push(change(await api('/library/' + song.id + '/t' + i + '/score.json')));
+    return saveTracks(song.id, scores, song, gpFor);
   }
-  await saveSong(song.id, next, song, files);
+  const next = change(await api('/library/' + song.id + '/score.json'));
+  const gp = gpFor(next);
+  await saveSong(song.id, next, song, gp ? {'tab.gp': gp} : {});
 }
 
 function shiftScore(score, delta) {
@@ -256,11 +307,14 @@ function renderSong(song) {
   const link = row.querySelector('.song-title');
   link.textContent = song.title;
   link.href = row.querySelector('.play').href = '/?song=' + song.id;
-  const kind = song.kind === 'gp' ? 'Guitar Pro' + (song.track ? ' (' + song.track + ')' : '') : song.reviewed ? 'Transcrição revisada por IA' : 'Transcrição automática';
+  const kind = song.kind === 'gp' ? 'Guitar Pro' + (song.track ? ' (' + song.track + ')' : '')
+    : song.tracks?.length > 1 ? song.tracks.length + ' guitarras separadas'
+    : song.reviewed ? 'Transcrição revisada por IA' : 'Transcrição automática';
   row.querySelector('.song-info').textContent = [song.artist, seconds(song.duration || 0), kind].filter(Boolean).join(' · ') + syncLabel(song.sync);
   const progress = progressView(row.querySelector('.row-progress'));
   const error = row.querySelector('.row-error');
-  row.querySelector('.review-open').hidden = song.kind === 'gp';
+  // The AI review works on one guitar part; multi-guitar songs skip it for now.
+  row.querySelector('.review-open').hidden = song.kind === 'gp' || song.tracks?.length > 1;
 
   row.querySelector('.shift-open').addEventListener('click', () => { row.querySelector('.shift').hidden = !row.querySelector('.shift').hidden; });
   for (const button of row.querySelectorAll('[data-shift]')) {

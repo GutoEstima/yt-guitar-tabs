@@ -85,3 +85,86 @@ export function decodeWav(buffer) {
   }
   return {audio: out, sampleRate: rate};
 }
+
+// In-place complex FFT (radix 2). inverse=true computes the unscaled inverse.
+export function fft(re, im, inverse = false) {
+  const n = re.length;
+  const {rev, cos, sin} = plan(n);
+  for (let i = 0; i < n; i++) {
+    const j = rev[i];
+    if (j > i) {
+      let t = re[i]; re[i] = re[j]; re[j] = t;
+      t = im[i]; im[i] = im[j]; im[j] = t;
+    }
+  }
+  const sign = inverse ? -1 : 1;
+  for (let size = 2; size <= n; size <<= 1) {
+    const half = size >> 1, step = n / size;
+    for (let start = 0; start < n; start += size) {
+      for (let j = 0; j < half; j++) {
+        const a = start + j, b = a + half;
+        const wr = cos[j * step], wi = sign * sin[j * step];
+        const tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti;
+        re[a] += tr; im[a] += ti;
+      }
+    }
+  }
+}
+
+export function hann(n) {
+  return plan(n).window;
+}
+
+// Halve the sample rate with a windowed-sinc low-pass filter.
+export function downsample2(input) {
+  const taps = 63, half = taps >> 1;
+  const h = new Float32Array(taps);
+  let sum = 0;
+  for (let i = 0; i < taps; i++) {
+    const x = i - half;
+    const sinc = x === 0 ? 0.9 : Math.sin(Math.PI * 0.9 * x) / (Math.PI * x);
+    h[i] = sinc * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (taps - 1)));
+    sum += h[i];
+  }
+  for (let i = 0; i < taps; i++) h[i] /= sum;
+  const out = new Float32Array(Math.floor(input.length / 2));
+  for (let o = 0; o < out.length; o++) {
+    const c = o * 2;
+    let acc = 0;
+    for (let k = 0; k < taps; k++) {
+      const j = c + k - half;
+      if (j >= 0 && j < input.length) acc += input[j] * h[k];
+    }
+    out[o] = acc;
+  }
+  return out;
+}
+
+// Interleaved or planar stereo WAV (16-bit or float) -> [left, right] Float32Arrays.
+export function decodeStereoWav(buffer) {
+  const view = new DataView(buffer instanceof ArrayBuffer ? buffer : buffer.buffer, buffer.byteOffset || 0, buffer.byteLength);
+  const tag = o => String.fromCharCode(view.getUint8(o), view.getUint8(o + 1), view.getUint8(o + 2), view.getUint8(o + 3));
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('Not a WAV file');
+  let offset = 12, format, channels, rate, bits, data;
+  while (offset + 8 <= view.byteLength) {
+    const id = tag(offset), size = view.getUint32(offset + 4, true);
+    if (id === 'fmt ') {
+      format = view.getUint16(offset + 8, true); channels = view.getUint16(offset + 10, true);
+      rate = view.getUint32(offset + 12, true); bits = view.getUint16(offset + 22, true);
+    } else if (id === 'data') { data = {start: offset + 8, size: Math.min(size, view.byteLength - offset - 8)}; break; }
+    offset += 8 + size + (size & 1);
+  }
+  if (!data || !channels) throw new Error('Invalid WAV file');
+  const bytes = bits / 8, frames = Math.floor(data.size / (bytes * channels));
+  const left = new Float32Array(frames), right = new Float32Array(frames);
+  for (let i = 0; i < frames; i++) {
+    const read = c => {
+      const at = data.start + (i * channels + c) * bytes;
+      return format === 3 ? view.getFloat32(at, true) : view.getInt16(at, true) / 32768;
+    };
+    left[i] = read(0);
+    right[i] = channels > 1 ? read(1) : left[i];
+  }
+  return {left, right, sampleRate: rate};
+}

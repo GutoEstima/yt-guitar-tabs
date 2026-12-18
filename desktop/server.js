@@ -1,8 +1,8 @@
 // Local server for the desktop build: serves the player and the studio, keeps the
 // song library on disk and downloads videos with yt-dlp. Runs under Node or Bun.
 import {createServer} from 'node:http';
-import {createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
-import {randomBytes} from 'node:crypto';
+import {createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {createHash, randomBytes} from 'node:crypto';
 import {extname, join} from 'node:path';
 import {createTools, run} from './tools.js';
 import {reviewWithOpenRouter, reviewEstimate} from './review.js';
@@ -11,13 +11,21 @@ const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.mp4': 'video/mp4',
-  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.txt': 'text/plain; charset=utf-8', '.mid': 'audio/midi',
+  '.mp3': 'audio/mpeg', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream', '.wav': 'audio/wav', '.txt': 'text/plain; charset=utf-8', '.mid': 'audio/midi',
   '.gp': 'application/octet-stream', '.gp3': 'application/octet-stream', '.gp4': 'application/octet-stream',
   '.gp5': 'application/octet-stream', '.bin': 'application/octet-stream', '.webmanifest': 'application/manifest+json',
 };
 const SONG_ID = /^[A-Za-z0-9_-]{6,40}$/;
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const SONG_FILES = /^(score\.json|tab\.txt|performance\.mid|tab\.gp|original\.gp[345]|decisions\.json)$/;
+const TRACK_DIR = /^t(\d|1[0-5])$/;
+// Demucs 6-stem (drums, bass, other, vocals, guitar, piano), WebGPU-ready ONNX export.
+const DEMUCS = {
+  file: 'htdemucs_6s.onnx',
+  url: 'https://huggingface.co/kramp/htdemucs-6s-webgpu-onnx/resolve/main/htdemucs_6s.onnx',
+  sha256: 'a3f5050696cda4b2344d465123acb21ee699dad7d0634dba1d282497a04ac86a',
+  size: 284797240,
+};
 
 export function youtubeId(text) {
   const value = String(text || '').trim();
@@ -74,7 +82,39 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
   const songsDir = join(dataDir, 'songs');
   const videosDir = join(dataDir, 'videos');
   const configPath = join(dataDir, 'config.json');
-  for (const dir of [songsDir, videosDir]) mkdirSync(dir, {recursive: true});
+  const modelsDir = join(dataDir, 'models');
+  for (const dir of [songsDir, videosDir, modelsDir]) mkdirSync(dir, {recursive: true});
+
+  async function downloadModel(update) {
+    const target = join(modelsDir, DEMUCS.file);
+    if (existsSync(target)) return {ready: true};
+    update('Baixando o separador de instrumentos (só na primeira vez)', 0);
+    const response = await fetch(DEMUCS.url, {redirect: 'follow'});
+    if (!response.ok || !response.body) throw new Error('Não consegui baixar o modelo (' + response.status + '). Escolha o arquivo htdemucs_6s.onnx manualmente.');
+    const temp = target + '.part';
+    const out = createWriteStream(temp);
+    const hash = createHash('sha256');
+    let received = 0;
+    try {
+      for await (const chunk of response.body) {
+        received += chunk.length;
+        hash.update(chunk);
+        if (!out.write(chunk)) await new Promise(resolve => out.once('drain', resolve));
+        update('Baixando o separador de instrumentos (só na primeira vez)', received / DEMUCS.size);
+      }
+      await new Promise((resolve, reject) => out.end(error => error ? reject(error) : resolve()));
+    } catch (error) {
+      out.destroy();
+      rmSync(temp, {force: true});
+      throw error;
+    }
+    if (hash.digest('hex') !== DEMUCS.sha256) {
+      rmSync(temp, {force: true});
+      throw new Error('O modelo baixado veio diferente do esperado. Escolha o arquivo htdemucs_6s.onnx manualmente.');
+    }
+    renameSync(temp, target);
+    return {ready: true};
+  }
   const tools = createTools(join(dataDir, 'bin'));
   tools.updateYtDlp();
   const jobs = new Map();
@@ -102,8 +142,17 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
     const files = {'tab.txt': 'tab.txt', 'performance.mid': 'performance.mid'};
     const gp = song.guitarPro || (existsSync(join(songsDir, song.id, 'tab.gp')) ? 'tab.gp' : null);
     if (gp) files['tab.gp5'] = gp;
-    return {id: song.id, title: song.title, artist: song.artist || '', data: base, video: base + '/performance.mp4',
+    const entry = {id: song.id, title: song.title, artist: song.artist || '', data: base, video: base + '/performance.mp4',
       poster: base + '/poster.jpg', downloads: base, files, durationSeconds: song.duration, local: true};
+    if (Array.isArray(song.tracks) && song.tracks.length > 1) {
+      entry.tracks = song.tracks.map((name, i) => {
+        const data = base + '/t' + i;
+        const trackFiles = {'tab.txt': 'tab.txt', 'performance.mid': 'performance.mid'};
+        if (existsSync(join(songsDir, song.id, 't' + i, 'tab.gp'))) trackFiles['tab.gp5'] = 'tab.gp';
+        return {name: String(name), data, files: trackFiles};
+      });
+    }
+    return entry;
   }
   function videoPath(videoId, name) {
     return join(videosDir, videoId, name);
@@ -188,6 +237,53 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
       const job = startJob('video', update => fetchVideo(videoId, update));
       return json(res, 202, {job: job.id, videoId});
     }
+    if (parts[2] === 'videos' && VIDEO_ID.test(parts[3] || '') && parts[4] === 'stereo.wav' && req.method === 'GET') {
+      // 44.1 kHz stereo for Demucs, made on first use (older downloads have only mono).
+      const source = videoPath(parts[3], 'performance.mp4');
+      if (!existsSync(source)) return json(res, 404, {error: 'not_found'});
+      const path = videoPath(parts[3], 'stereo.wav');
+      if (!existsSync(path)) {
+        await tools.ensure(null, ['ffmpeg']);
+        await run(tools.resolve('ffmpeg'), ['-v', 'error', '-y', '-i', source, '-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', path + '.tmp.wav']);
+        renameSync(path + '.tmp.wav', path);
+      }
+      return sendFile(req, res, path);
+    }
+    if (pathname === '/api/local/models/demucs' && req.method === 'GET') {
+      const path = join(modelsDir, DEMUCS.file);
+      return json(res, 200, {ready: existsSync(path), url: '/api/local/models/demucs.onnx', size: DEMUCS.size, source: DEMUCS.url});
+    }
+    if (pathname === '/api/local/models/demucs.onnx' && req.method === 'GET') {
+      const path = join(modelsDir, DEMUCS.file);
+      return existsSync(path) ? sendFile(req, res, path, 'application/octet-stream') : json(res, 404, {error: 'not_found'});
+    }
+    if (pathname === '/api/local/models/demucs' && req.method === 'POST') {
+      const job = startJob('model', update => downloadModel(update));
+      return json(res, 202, {job: job.id});
+    }
+    if (pathname === '/api/local/models/demucs' && req.method === 'PUT') {
+      // The user picked the .onnx file they downloaded themselves.
+      const temp = join(modelsDir, DEMUCS.file + '.upload');
+      const hash = createHash('sha256');
+      let size = 0;
+      const out = createWriteStream(temp);
+      try {
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 600e6) throw Object.assign(new Error('Arquivo grande demais'), {status: 413});
+          hash.update(chunk);
+          if (!out.write(chunk)) await new Promise(resolve => out.once('drain', resolve));
+        }
+        await new Promise((resolve, reject) => out.end(error => error ? reject(error) : resolve()));
+      } catch (error) {
+        out.destroy();
+        rmSync(temp, {force: true});
+        throw error;
+      }
+      if (size < 50e6) { rmSync(temp, {force: true}); return json(res, 400, {error: 'Esse arquivo não parece o modelo do Demucs.'}); }
+      renameSync(temp, join(modelsDir, DEMUCS.file));
+      return json(res, 200, {ready: true, verified: hash.digest('hex') === DEMUCS.sha256});
+    }
     if (parts[2] === 'videos' && VIDEO_ID.test(parts[3] || '') && parts.length === 5 && req.method === 'GET') {
       const name = parts[4];
       if (!['audio.wav', 'performance.mp4', 'poster.jpg', 'info.json'].includes(name)) return json(res, 404, {error: 'not_found'});
@@ -216,9 +312,20 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
         if (!VIDEO_ID.test(input.videoId || '') || !existsSync(videoPath(input.videoId, 'performance.mp4'))) return json(res, 400, {error: 'Vídeo não baixado.'});
         if (!existsSync(join(dir, 'score.json'))) return json(res, 400, {error: 'Envie a tab antes.'});
         const previous = readMeta(id) || {createdAt: Date.now()};
-        const meta = {...previous, ...pick(input, ['title', 'artist', 'videoId', 'kind', 'duration', 'guitarPro', 'sync', 'tuning', 'capo', 'track', 'reviewed']), updatedAt: Date.now()};
+        if (input.tracks !== undefined && !(Array.isArray(input.tracks) && input.tracks.length <= 16 && input.tracks.every(t => typeof t === 'string' && t.length <= 80))) {
+          return json(res, 400, {error: 'Faixas inválidas.'});
+        }
+        const meta = {...previous, ...pick(input, ['title', 'artist', 'videoId', 'kind', 'duration', 'guitarPro', 'sync', 'tuning', 'capo', 'track', 'reviewed', 'tracks', 'separated']), updatedAt: Date.now()};
         writeMeta(id, meta);
         return json(res, 200, {song: {id, ...meta}});
+      }
+      if (parts.length === 6 && req.method === 'PUT' && TRACK_DIR.test(parts[4]) && SONG_FILES.test(parts[5])) {
+        const trackDir = join(dir, parts[4]);
+        mkdirSync(trackDir, {recursive: true});
+        const data = await body(req);
+        writeFileSync(join(trackDir, parts[5] + '.tmp'), data);
+        renameSync(join(trackDir, parts[5] + '.tmp'), join(trackDir, parts[5]));
+        return json(res, 200, {saved: parts[4] + '/' + parts[5]});
       }
       if (parts.length === 5 && req.method === 'PUT' && SONG_FILES.test(parts[4])) {
         mkdirSync(dir, {recursive: true});
@@ -240,7 +347,7 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
         const input = JSON.parse((await body(req, 1e5)).toString() || '{}');
         const passes = input.passes === 2 ? 2 : 1;
         const job = startJob('review', async update => {
-          await tools.ensure(update);
+          await tools.ensure(update, ['ffmpeg']);
           return reviewWithOpenRouter({
             key, passes, update, ffmpeg: tools.resolve('ffmpeg'), video: videoPath(meta.videoId, 'performance.mp4'),
             score: JSON.parse(readFileSync(join(dir, 'score.json'), 'utf8')), workDir: join(dir, 'review'), tuning: meta.tuning,
@@ -276,15 +383,19 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
         return json(res, 200, [...songs().map(catalogEntry), ...builtIn]);
       }
       if (pathname.startsWith('/library/')) {
-        const [, , id, name] = pathname.split('/');
+        const segments = pathname.split('/');
+        const id = segments[2];
+        const track = segments.length === 5 && TRACK_DIR.test(segments[3]) ? segments[3] : null;
+        const name = track ? segments[4] : segments.length === 4 ? segments[3] : null;
         const meta = SONG_ID.test(id || '') && readMeta(id);
-        if (!meta) return json(res, 404, {error: 'not_found'});
+        if (!meta || !name) return json(res, 404, {error: 'not_found'});
         let path = null;
         if (['performance.mp4', 'poster.jpg'].includes(name)) path = videoPath(meta.videoId, name);
-        else if (SONG_FILES.test(name || '') || name === 'generation-cost.json') path = join(songsDir, id, name);
+        else if (SONG_FILES.test(name) || name === 'generation-cost.json') path = track ? join(songsDir, id, track, name) : join(songsDir, id, name);
         if (name === 'decisions.json' && !existsSync(path)) {
           // The player shows this note instead of per-attack video checks.
           const notice = meta.kind === 'gp' ? 'Tab importada de um arquivo Guitar Pro e sincronizada automaticamente com o vídeo.'
+            : meta.separated ? 'Guitarras separadas automaticamente (Demucs) e transcritas pelo Basic Pitch. Confira os trechos difíceis.'
             : meta.reviewed ? 'Transcrição do Basic Pitch revisada pelo GPT-6.3 Astra.' : 'Transcrição automática do Basic Pitch. Confira os trechos difíceis.';
           return json(res, 200, {results: [], primaryReviewEnabled: false, notice});
         }
@@ -294,6 +405,11 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
       if (pathname === '/' && url.searchParams.size === 0 && !songs().length) {
         res.writeHead(302, {Location: '/estudio/'});
         return res.end();
+      }
+      if (pathname.startsWith('/estudio/')) {
+        // Cross-origin isolation lets onnxruntime use WebAssembly threads.
+        res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+        res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
       }
       let asset = pathname.endsWith('/') ? pathname + 'index.html' : pathname;
       let data = readAsset(asset);

@@ -344,6 +344,20 @@ async function load(songs, context) {
   } else {
     song = songs.find(item => item.id === params.get('song')) ?? songs[0];
     selectSong.select('/?song=' + song.id);
+    // Local multi-guitar transcriptions: each track has its own score folder.
+    const pick = byId('track-select').closest('.track-pick');
+    pick.hidden = !(song.tracks?.length > 1);
+    if (song.tracks?.length > 1) {
+      const index = Math.min(song.tracks.length - 1, Math.max(0, Number(params.get('track')) || 0));
+      const select = byId('track-select');
+      select.replaceChildren(...song.tracks.map((track, i) => new Option(track.name, String(i), false, i === index)));
+      const current = song;
+      select.onchange = () => {
+        const at = Math.floor(video.currentTime || 0);
+        navigate('/?song=' + current.id + '&track=' + select.value + (at ? '&t=' + at : ''));
+      };
+      song = {...song, data: song.tracks[index].data, downloads: song.tracks[index].data, files: song.tracks[index].files || song.files};
+    }
   }
   const reviewFiles = fetchReviewFiles(song, signal);
   const [songScore, poster] = await Promise.all([

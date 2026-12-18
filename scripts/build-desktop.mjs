@@ -22,6 +22,10 @@ await build({
 const model = join(dirname(require.resolve('@spotify/basic-pitch/package.json')), 'model');
 rmSync(join(out, 'model'), {recursive: true, force: true});
 cpSync(model, join(out, 'model'), {recursive: true});
+const ortDist = join(root, 'node_modules/onnxruntime-web/dist');
+rmSync(join(out, 'ort'), {recursive: true, force: true});
+mkdirSync(join(out, 'ort'), {recursive: true});
+for (const file of ['ort.webgpu.min.mjs', 'ort-wasm-simd-threaded.asyncify.mjs', 'ort-wasm-simd-threaded.asyncify.wasm']) cpSync(join(ortDist, file), join(out, 'ort', file));
 console.log('Estúdio gerado em public/estudio');
 
 if (process.argv.includes('--exe')) {

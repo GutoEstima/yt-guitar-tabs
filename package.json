@@ -19,6 +19,7 @@
   "dependencies": {
     "@coderline/alphatab": "^1.9.0",
     "@spotify/basic-pitch": "^1.0.1",
+    "onnxruntime-web": "^1.31.1",
     "serve-static": "^2.2.1"
   },
   "engines": {

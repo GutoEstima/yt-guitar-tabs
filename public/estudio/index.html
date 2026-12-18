@@ -57,7 +57,13 @@
         </div>
 
         <div id="panel-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
-          <p class="muted">O Basic Pitch detecta as notas no seu computador e escolhe corda e traste de cada uma. Funciona melhor com violão ou guitarra solo. Depois você pode pedir uma revisão por IA (OpenRouter, paga com seus créditos).</p>
+          <p class="muted">O Basic Pitch detecta as notas no seu computador e escolhe corda e traste de cada uma.</p>
+          <label class="check"><input type="checkbox" id="ai-separate" checked> Separar as guitarras do resto da banda e uma da outra (Demucs)</label>
+          <p class="muted small">Recomendado para covers e músicas com banda: cada guitarra vira uma faixa no player. Leva alguns minutos; na primeira vez o app baixa o separador (285 MB). Desmarque para vídeos de violão ou guitarra sozinha.</p>
+          <div id="model-pick" hidden>
+            <p class="small">Se o download não funcionar, escolha o arquivo <b>htdemucs_6s.onnx</b> que você baixou do Hugging Face:</p>
+            <input id="model-file" type="file" accept=".onnx">
+          </div>
           <button class="button" id="ai-run" type="button">Transcrever e salvar</button>
         </div>
 
