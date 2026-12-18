@@ -88,6 +88,15 @@
         <button class="button" type="submit">Salvar chave</button>
       </form>
       <p id="key-status" class="muted"></p>
+      <div class="gpu">
+        <h3>Placa de vídeo na separação das guitarras</h3>
+        <label class="check"><input type="checkbox" id="gpu-use"> Usar a placa de vídeo (bem mais rápido quando funciona)</label>
+        <div class="row tight">
+          <button class="button small ghost" id="gpu-test" type="button">Testar a placa de vídeo</button>
+        </div>
+        <div id="gpu-progress" class="progress" hidden><div class="bar"><i></i></div><p></p></div>
+        <p id="gpu-result" class="small" role="status"></p>
+      </div>
       <p class="muted small" id="data-dir"></p>
     </section>
   </main>

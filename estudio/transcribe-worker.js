@@ -19,6 +19,49 @@ async function useTensorflow(progress) {
   if (tf.getBackend() !== 'webgl') progress('Sem aceleração de vídeo: a detecção vai demorar mais', 0);
 }
 
+async function loadOrt() {
+  const ort = await import(/* webpackIgnore: true */ ORT_URL);
+  ort.env.wasm.wasmPaths = '/estudio/ort/';
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
+  // Laptops with two GPUs default to the weaker integrated one: ask for the dedicated GPU.
+  ort.env.webgpu.powerPreference = 'high-performance';
+  return ort;
+}
+
+// Run one 7.8 s chunk on the GPU to see whether this computer can use it.
+async function testGpu(data, progress) {
+  if (!navigator.gpu) return {ok: false, reason: 'no-webgpu'};
+  const adapter = await navigator.gpu.requestAdapter({powerPreference: 'high-performance'});
+  if (!adapter) return {ok: false, reason: 'no-adapter'};
+  const info = adapter.info || {};
+  const gpu = [info.vendor, info.architecture, info.description].filter(Boolean).join(' · ') || 'GPU';
+  progress('Carregando o separador na placa de vídeo', 0);
+  const ort = await loadOrt();
+  let session;
+  try {
+    session = await ort.InferenceSession.create(data.modelUrl, {executionProviders: ['webgpu'], graphOptimizationLevel: 'all'});
+  } catch (error) {
+    return {ok: false, reason: 'create', gpu, message: error.message || String(error)};
+  }
+  const input = new Float32Array(2 * 343980);
+  for (let i = 0; i < input.length; i++) input[i] = 0.1 * Math.sin(i * 0.01) * Math.sin(i * 0.0003);
+  const times = [];
+  try {
+    for (let run = 0; run < 2; run++) {
+      progress('Testando a placa de vídeo', run / 2);
+      const t0 = performance.now();
+      const out = await session.run({mix: new ort.Tensor('float32', input, [1, 2, 343980])});
+      await out.stems.getData?.();
+      times.push(performance.now() - t0);
+    }
+  } catch (error) {
+    return {ok: false, reason: 'run', gpu, message: error.message || String(error)};
+  } finally {
+    try { await session.release(); } catch {}
+  }
+  return {ok: true, gpu, seconds: times[times.length - 1] / 1000};
+}
+
 async function separateGuitars(data, progress) {
   progress('Carregando o áudio em estéreo', 0);
   const response = await fetch('/api/local/videos/' + data.videoId + '/stereo.wav');
@@ -26,9 +69,7 @@ async function separateGuitars(data, progress) {
   const {left, right, sampleRate} = decodeStereoWav(await response.arrayBuffer());
   if (sampleRate !== 44100) throw new Error('Áudio estéreo em formato inesperado.');
   progress('Carregando o separador de instrumentos', 0);
-  const ort = await import(/* webpackIgnore: true */ ORT_URL);
-  ort.env.wasm.wasmPaths = '/estudio/ort/';
-  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
+  const ort = await loadOrt();
   // A failed GPU start is expected on some computers: say so plainly and go on with the CPU.
   let {session, provider} = await createSession(ort, data.modelUrl,
     () => progress('Placa de vídeo indisponível; carregando o separador no processador (mais lento)', 0), {allowGpu: !data.avoidGpu});
@@ -58,6 +99,10 @@ async function separateGuitars(data, progress) {
 self.onmessage = async ({data}) => {
   const progress = (message, value) => self.postMessage({type: 'progress', message, progress: value});
   try {
+    if (data.mode === 'gpu-test') {
+      self.postMessage({type: 'done', result: await testGpu(data, progress)});
+      return;
+    }
     let parts, names, method = 'none';
     if (data.separate) ({parts, names, method} = await separateGuitars(data, progress));
     else { parts = [data.audio]; names = ['Guitarra']; }

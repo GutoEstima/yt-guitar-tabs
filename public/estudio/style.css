@@ -56,3 +56,5 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 .song-actions{display:flex;gap:16px;margin-top:6px;flex-wrap:wrap}
 .shift,.review{margin-top:10px;display:grid;gap:8px;padding:12px;background:#f5f1e6}
 @media(max-width:520px){main{padding-inline:16px}.video-card img{width:100%}}
+.gpu{margin-top:20px;display:grid;gap:10px}
+.gpu h3{font:600 14px/1.3 "Instrument Sans",sans-serif;margin:0}

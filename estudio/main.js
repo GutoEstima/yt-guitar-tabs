@@ -236,8 +236,7 @@ $('ai-run').addEventListener('click', async () => {
   try {
     const separate = $('ai-separate').checked;
     // After the GPU failed once on this computer, go straight to the CPU path.
-    let avoidGpu = false;
-    try { avoidGpu = localStorage.getItem('demucs-avoid-gpu') === '1'; } catch {}
+    const avoidGpu = !gpuAllowed();
     const input = {separate, avoidGpu, videoId: video.videoId, modelUrl: '/api/local/models/demucs.onnx', modelUrlBasicPitch: '/estudio/model/model.json', tuning: STANDARD};
     let duration = video.duration;
     if (separate) await ensureDemucs(workProgress);
@@ -250,7 +249,7 @@ $('ai-run').addEventListener('click', async () => {
     }
     workProgress.show(separate ? 'Preparando a separação' : 'Carregando o detector de notas', 0);
     const {tracks, gpuFailed} = await runWorker('transcribe-worker', input, workProgress);
-    if (gpuFailed) { try { localStorage.setItem('demucs-avoid-gpu', '1'); } catch {} }
+    if (gpuFailed) { setGpuAllowed(false); $('gpu-use').checked = false; }
     duration ||= Math.max(...tracks.flatMap(t => t.events.map(e => e.time))) + 2;
     const title = $('song-title').value.trim() || video.title;
     const artist = $('song-artist').value.trim();
@@ -374,6 +373,45 @@ async function refreshLibrary() {
   $('library').replaceChildren(...songs.map(renderSong));
   $('library-empty').hidden = songs.length > 0;
 }
+
+// ---------------------------------------------------------------- GPU
+const gpuPrefKey = 'demucs-avoid-gpu';
+function gpuAllowed() { try { return localStorage.getItem(gpuPrefKey) !== '1'; } catch { return true; } }
+function setGpuAllowed(value) { try { value ? localStorage.removeItem(gpuPrefKey) : localStorage.setItem(gpuPrefKey, '1'); } catch {} }
+$('gpu-use').checked = gpuAllowed();
+$('gpu-use').addEventListener('change', () => setGpuAllowed($('gpu-use').checked));
+
+const gpuProgress = progressView($('gpu-progress'));
+$('gpu-test').addEventListener('click', async () => {
+  $('gpu-test').disabled = true;
+  $('gpu-result').textContent = '';
+  try {
+    await ensureDemucs(gpuProgress);
+    const result = await runWorker('transcribe-worker', {mode: 'gpu-test', modelUrl: '/api/local/models/demucs.onnx'}, gpuProgress);
+    gpuProgress.hide();
+    if (result.ok) {
+      setGpuAllowed(true);
+      $('gpu-use').checked = true;
+      const perMinute = result.seconds * 60 / 5.85;
+      $('gpu-result').textContent = `Funcionou (${result.gpu}). Cada trecho de 7,8 s levou ${result.seconds.toLocaleString('pt-BR', {maximumFractionDigits: 1})} s: `
+        + `uns ${Math.max(1, Math.round(perMinute / 60 * 4)).toLocaleString('pt-BR')} min de separação para uma música de 4 min.`;
+    } else {
+      const why = {
+        'no-webgpu': 'Este navegador não tem WebGPU. Abra o app no Chrome ou no Edge atualizados.',
+        'no-adapter': 'O navegador não liberou a placa de vídeo. Se ela falhou antes, feche TODAS as janelas do navegador e abra de novo; o navegador bloqueia a placa até reiniciar.',
+        create: 'A placa de vídeo não conseguiu carregar o modelo (pode faltar memória de vídeo).',
+        run: 'A placa de vídeo travou durante o teste. Provavelmente ela não aguenta este modelo; o app vai usar o processador.',
+      }[result.reason] || 'A placa de vídeo não funcionou.';
+      if (result.reason === 'run' || result.reason === 'create') { setGpuAllowed(false); $('gpu-use').checked = false; }
+      $('gpu-result').textContent = why + (result.gpu ? ` (${result.gpu})` : '') + (result.message ? ' Detalhe: ' + result.message.slice(0, 160) : '');
+    }
+  } catch (error) {
+    gpuProgress.hide();
+    $('gpu-result').textContent = error.message;
+  } finally {
+    $('gpu-test').disabled = false;
+  }
+});
 
 // ---------------------------------------------------------------- settings
 async function refreshStatus() {
