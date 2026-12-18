@@ -1,0 +1,35 @@
+name: Modelos
+# Converts the MIT-licensed GAPS guitar checkpoint to ONNX and publishes it on the
+# "modelos" release, where the desktop app downloads it from.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [scripts/export-gaps-onnx.py, .github/workflows/models.yml]
+permissions:
+  contents: write
+jobs:
+  gaps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dependências
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install onnx onnxruntime numpy torchlibrosa librosa audioread mido matplotlib
+          pip install --no-deps "https://github.com/xavriley/piano_transcription_inference/archive/7568dc7f78b625e40cf9776e2806d164006610e3.tar.gz"
+      - name: Converter
+        run: |
+          curl -fL -o gaps.pth "https://huggingface.co/xavriley/midi-transcription-models/resolve/b7bec65a2b860aca72856b0feef58b5df407b777/guitar-gaps-paper-version-12200_iterations.pth"
+          python scripts/export-gaps-onnx.py gaps.pth gaps.onnx
+          sha256sum gaps.onnx | cut -d' ' -f1 > gaps.onnx.sha256
+      - name: Publicar na release "modelos"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view modelos >/dev/null 2>&1 || gh release create modelos --title "Modelos do app" \
+            --notes "GAPS (Riley et al., licença MIT) convertido para ONNX pelo workflow Modelos. Baixado automaticamente pelo app." --latest=false
+          gh release upload modelos gaps.onnx gaps.onnx.sha256 --clobber

@@ -96,17 +96,22 @@ async function saveTracks(id, scores, meta, gpFor) {
   return saveSong(id, scores[0], meta, gp ? {'tab.gp': gp} : {});
 }
 
-async function ensureDemucs(progress) {
-  const status = await api('/api/local/models/demucs');
+const MODEL_FILES = {demucs: 'htdemucs_6s.onnx', gaps: 'gaps.onnx'};
+
+async function ensureModel(name, progress) {
+  const status = await api('/api/local/models/' + name);
   if (status.ready) return;
   try {
-    const {job} = await api('/api/local/models/demucs', {method: 'POST'});
+    const {job} = await api('/api/local/models/' + name, {method: 'POST'});
     await waitJob(job, progress);
   } catch (error) {
     $('model-pick').hidden = false;
+    $('model-pick').dataset.model = name;
+    $('model-name').textContent = MODEL_FILES[name];
     throw error;
   }
 }
+const ensureDemucs = progress => ensureModel('demucs', progress);
 
 // ---------------------------------------------------------------- new song
 const videoProgress = progressView($('video-progress'));
@@ -220,7 +225,7 @@ $('model-file').addEventListener('change', async () => {
   showError($('work-error'));
   try {
     workProgress.show('Copiando o modelo para o app', 0);
-    const result = await api('/api/local/models/demucs', {method: 'PUT', body: file});
+    const result = await api('/api/local/models/' + ($('model-pick').dataset.model || 'demucs'), {method: 'PUT', body: file});
     workProgress.show(result.verified ? 'Modelo pronto' : 'Modelo copiado (versão diferente da esperada; vou tentar usar mesmo assim)', 1);
     $('model-pick').hidden = true;
   } catch (error) {
@@ -240,22 +245,22 @@ $('ai-run').addEventListener('click', async () => {
     const input = {separate, avoidGpu, videoId: video.videoId, modelUrl: '/api/local/models/demucs.onnx', modelUrlBasicPitch: '/estudio/model/model.json', tuning: STANDARD};
     let duration = video.duration;
     if (separate) await ensureDemucs(workProgress);
-    else {
-      workProgress.show('Carregando o áudio', 0);
-      const {audio, sampleRate} = await loadAudio(video.videoId);
-      if (sampleRate !== 22050) throw new Error('Áudio em formato inesperado.');
-      duration ||= audio.length / sampleRate;
-      input.audio = audio;
+    // GAPS is the main detector; if its model cannot be had, Basic Pitch still works.
+    try {
+      await ensureModel('gaps', workProgress);
+      input.gapsUrl = '/api/local/models/gaps.onnx';
+    } catch (error) {
+      console.warn('GAPS indisponível, usando o Basic Pitch', error);
     }
     workProgress.show(separate ? 'Preparando a separação' : 'Carregando o detector de notas', 0);
-    const {tracks, gpuFailed} = await runWorker('transcribe-worker', input, workProgress);
+    const {tracks, gpuFailed, detector} = await runWorker('transcribe-worker', input, workProgress);
     if (gpuFailed) { setGpuAllowed(false); $('gpu-use').checked = false; }
     duration ||= Math.max(...tracks.flatMap(t => t.events.map(e => e.time))) + 2;
     const title = $('song-title').value.trim() || video.title;
     const artist = $('song-artist').value.trim();
     const scores = tracks.map(track => buildScore({title, artist, source: 'https://youtu.be/' + video.videoId, duration, tuning: STANDARD, events: track.events}));
     const {id} = await api('/api/local/songs', {method: 'POST'});
-    const meta = {title, artist, videoId: video.videoId, kind: 'transcription', duration, tuning: STANDARD, capo: 0, separated: separate};
+    const meta = {title, artist, videoId: video.videoId, kind: 'transcription', duration, tuning: STANDARD, capo: 0, separated: separate, detector};
     if (scores.length > 1) meta.tracks = tracks.map(t => t.name);
     await saveTracks(id, scores, meta, score => guitarProFile(alphaTab, score, STANDARD, 0));
     workProgress.hide();

@@ -19,12 +19,20 @@ const SONG_ID = /^[A-Za-z0-9_-]{6,40}$/;
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const SONG_FILES = /^(score\.json|tab\.txt|performance\.mid|tab\.gp|original\.gp[345]|decisions\.json)$/;
 const TRACK_DIR = /^t(\d|1[0-5])$/;
-// Demucs 6-stem (drums, bass, other, vocals, guitar, piano), WebGPU-ready ONNX export.
-const DEMUCS = {
-  file: 'htdemucs_6s.onnx',
-  url: 'https://huggingface.co/kramp/htdemucs-6s-webgpu-onnx/resolve/main/htdemucs_6s.onnx',
-  sha256: 'a3f5050696cda4b2344d465123acb21ee699dad7d0634dba1d282497a04ac86a',
-  size: 284797240,
+// Models the studio runs in the browser. Demucs 6s (stems incl. guitar), pinned by
+// digest; GAPS guitar transcription, converted to ONNX by the "Modelos" workflow and
+// published on this fork's "modelos" release (digest file next to it).
+const RELEASE = 'https://github.com/GutoEstima/yt-guitar-tabs/releases/download/modelos/';
+const MODELS = {
+  demucs: {
+    file: 'htdemucs_6s.onnx', label: 'o separador de instrumentos',
+    url: 'https://huggingface.co/kramp/htdemucs-6s-webgpu-onnx/resolve/main/htdemucs_6s.onnx',
+    sha256: 'a3f5050696cda4b2344d465123acb21ee699dad7d0634dba1d282497a04ac86a', size: 284797240, minSize: 50e6,
+  },
+  gaps: {
+    file: 'gaps.onnx', label: 'o detector de notas de guitarra (GAPS)',
+    url: RELEASE + 'gaps.onnx', sha256Url: RELEASE + 'gaps.onnx.sha256', size: 98684848, minSize: 50e6,
+  },
 };
 
 export function youtubeId(text) {
@@ -85,12 +93,20 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
   const modelsDir = join(dataDir, 'models');
   for (const dir of [songsDir, videosDir, modelsDir]) mkdirSync(dir, {recursive: true});
 
-  async function downloadModel(update) {
-    const target = join(modelsDir, DEMUCS.file);
+  async function downloadModel(name, update) {
+    const model = MODELS[name];
+    const target = join(modelsDir, model.file);
     if (existsSync(target)) return {ready: true};
-    update('Baixando o separador de instrumentos (só na primeira vez)', 0);
-    const response = await fetch(DEMUCS.url, {redirect: 'follow'});
-    if (!response.ok || !response.body) throw new Error('Não consegui baixar o modelo (' + response.status + '). Escolha o arquivo htdemucs_6s.onnx manualmente.');
+    const label = 'Baixando ' + model.label + ' (só na primeira vez)';
+    update(label, 0);
+    let expected = model.sha256;
+    if (!expected && model.sha256Url) {
+      const digest = await fetch(model.sha256Url, {redirect: 'follow'});
+      if (digest.ok) expected = (await digest.text()).trim().slice(0, 64);
+    }
+    const response = await fetch(model.url, {redirect: 'follow'});
+    if (!response.ok || !response.body) throw new Error(`Não consegui baixar ${model.label} (${response.status}). Escolha o arquivo ${model.file} manualmente.`);
+    const total = Number(response.headers.get('content-length')) || model.size;
     const temp = target + '.part';
     const out = createWriteStream(temp);
     const hash = createHash('sha256');
@@ -100,7 +116,7 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
         received += chunk.length;
         hash.update(chunk);
         if (!out.write(chunk)) await new Promise(resolve => out.once('drain', resolve));
-        update('Baixando o separador de instrumentos (só na primeira vez)', received / DEMUCS.size);
+        update(label, received / total);
       }
       await new Promise((resolve, reject) => out.end(error => error ? reject(error) : resolve()));
     } catch (error) {
@@ -108,13 +124,14 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
       rmSync(temp, {force: true});
       throw error;
     }
-    if (hash.digest('hex') !== DEMUCS.sha256) {
+    if (expected && hash.digest('hex') !== expected) {
       rmSync(temp, {force: true});
-      throw new Error('O modelo baixado veio diferente do esperado. Escolha o arquivo htdemucs_6s.onnx manualmente.');
+      throw new Error(`${model.file} veio diferente do esperado. Escolha o arquivo manualmente.`);
     }
     renameSync(temp, target);
     return {ready: true};
   }
+
   const tools = createTools(join(dataDir, 'bin'));
   tools.updateYtDlp();
   const jobs = new Map();
@@ -249,40 +266,41 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
       }
       return sendFile(req, res, path);
     }
-    if (pathname === '/api/local/models/demucs' && req.method === 'GET') {
-      const path = join(modelsDir, DEMUCS.file);
-      return json(res, 200, {ready: existsSync(path), url: '/api/local/models/demucs.onnx', size: DEMUCS.size, source: DEMUCS.url});
-    }
-    if (pathname === '/api/local/models/demucs.onnx' && req.method === 'GET') {
-      const path = join(modelsDir, DEMUCS.file);
-      return existsSync(path) ? sendFile(req, res, path, 'application/octet-stream') : json(res, 404, {error: 'not_found'});
-    }
-    if (pathname === '/api/local/models/demucs' && req.method === 'POST') {
-      const job = startJob('model', update => downloadModel(update));
-      return json(res, 202, {job: job.id});
-    }
-    if (pathname === '/api/local/models/demucs' && req.method === 'PUT') {
-      // The user picked the .onnx file they downloaded themselves.
-      const temp = join(modelsDir, DEMUCS.file + '.upload');
-      const hash = createHash('sha256');
-      let size = 0;
-      const out = createWriteStream(temp);
-      try {
-        for await (const chunk of req) {
-          size += chunk.length;
-          if (size > 600e6) throw Object.assign(new Error('Arquivo grande demais'), {status: 413});
-          hash.update(chunk);
-          if (!out.write(chunk)) await new Promise(resolve => out.once('drain', resolve));
-        }
-        await new Promise((resolve, reject) => out.end(error => error ? reject(error) : resolve()));
-      } catch (error) {
-        out.destroy();
-        rmSync(temp, {force: true});
-        throw error;
+    const modelMatch = /^\/api\/local\/models\/(demucs|gaps)(\.onnx)?$/.exec(pathname);
+    if (modelMatch) {
+      const model = MODELS[modelMatch[1]];
+      const path = join(modelsDir, model.file);
+      if (modelMatch[2] && req.method === 'GET') {
+        return existsSync(path) ? sendFile(req, res, path, 'application/octet-stream') : json(res, 404, {error: 'not_found'});
       }
-      if (size < 50e6) { rmSync(temp, {force: true}); return json(res, 400, {error: 'Esse arquivo não parece o modelo do Demucs.'}); }
-      renameSync(temp, join(modelsDir, DEMUCS.file));
-      return json(res, 200, {ready: true, verified: hash.digest('hex') === DEMUCS.sha256});
+      if (req.method === 'GET') return json(res, 200, {ready: existsSync(path), url: '/api/local/models/' + modelMatch[1] + '.onnx', file: model.file});
+      if (req.method === 'POST') {
+        const job = startJob('model', update => downloadModel(modelMatch[1], update));
+        return json(res, 202, {job: job.id});
+      }
+      if (req.method === 'PUT') {
+        // The user picked a model file they downloaded themselves.
+        const temp = join(modelsDir, model.file + '.upload');
+        const hash = createHash('sha256');
+        let size = 0;
+        const out = createWriteStream(temp);
+        try {
+          for await (const chunk of req) {
+            size += chunk.length;
+            if (size > 600e6) throw Object.assign(new Error('Arquivo grande demais'), {status: 413});
+            hash.update(chunk);
+            if (!out.write(chunk)) await new Promise(resolve => out.once('drain', resolve));
+          }
+          await new Promise((resolve, reject) => out.end(error => error ? reject(error) : resolve()));
+        } catch (error) {
+          out.destroy();
+          rmSync(temp, {force: true});
+          throw error;
+        }
+        if (size < model.minSize) { rmSync(temp, {force: true}); return json(res, 400, {error: `Esse arquivo não parece ${model.file}.`}); }
+        renameSync(temp, path);
+        return json(res, 200, {ready: true, verified: model.sha256 ? hash.digest('hex') === model.sha256 : null});
+      }
     }
     if (parts[2] === 'videos' && VIDEO_ID.test(parts[3] || '') && parts.length === 5 && req.method === 'GET') {
       const name = parts[4];
@@ -315,7 +333,7 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
         if (input.tracks !== undefined && !(Array.isArray(input.tracks) && input.tracks.length <= 16 && input.tracks.every(t => typeof t === 'string' && t.length <= 80))) {
           return json(res, 400, {error: 'Faixas inválidas.'});
         }
-        const meta = {...previous, ...pick(input, ['title', 'artist', 'videoId', 'kind', 'duration', 'guitarPro', 'sync', 'tuning', 'capo', 'track', 'reviewed', 'tracks', 'separated']), updatedAt: Date.now()};
+        const meta = {...previous, ...pick(input, ['title', 'artist', 'videoId', 'kind', 'duration', 'guitarPro', 'sync', 'tuning', 'capo', 'track', 'reviewed', 'tracks', 'separated', 'detector']), updatedAt: Date.now()};
         writeMeta(id, meta);
         return json(res, 200, {song: {id, ...meta}});
       }
@@ -395,7 +413,8 @@ export function createDesktopServer({dataDir, readAsset, port = 4188, log = cons
         if (name === 'decisions.json' && !existsSync(path)) {
           // The player shows this note instead of per-attack video checks.
           const notice = meta.kind === 'gp' ? 'Tab importada de um arquivo Guitar Pro e sincronizada automaticamente com o vídeo.'
-            : meta.separated ? 'Guitarras separadas automaticamente (Demucs) e transcritas pelo Basic Pitch. Confira os trechos difíceis.'
+            : meta.separated ? `Guitarras separadas automaticamente (Demucs) e transcritas pelo ${meta.detector === 'gaps' ? 'GAPS' : 'Basic Pitch'}. Confira os trechos difíceis.`
+            : meta.detector === 'gaps' ? 'Transcrição automática do GAPS (modelo treinado com guitarra). Confira os trechos difíceis.'
             : meta.reviewed ? 'Transcrição do Basic Pitch revisada pelo GPT-6.3 Astra.' : 'Transcrição automática do Basic Pitch. Confira os trechos difíceis.';
           return json(res, 200, {results: [], primaryReviewEnabled: false, notice});
         }
