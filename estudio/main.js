@@ -235,7 +235,10 @@ $('ai-run').addEventListener('click', async () => {
   busy(true);
   try {
     const separate = $('ai-separate').checked;
-    const input = {separate, videoId: video.videoId, modelUrl: '/api/local/models/demucs.onnx', modelUrlBasicPitch: '/estudio/model/model.json', tuning: STANDARD};
+    // After the GPU failed once on this computer, go straight to the CPU path.
+    let avoidGpu = false;
+    try { avoidGpu = localStorage.getItem('demucs-avoid-gpu') === '1'; } catch {}
+    const input = {separate, avoidGpu, videoId: video.videoId, modelUrl: '/api/local/models/demucs.onnx', modelUrlBasicPitch: '/estudio/model/model.json', tuning: STANDARD};
     let duration = video.duration;
     if (separate) await ensureDemucs(workProgress);
     else {
@@ -246,7 +249,8 @@ $('ai-run').addEventListener('click', async () => {
       input.audio = audio;
     }
     workProgress.show(separate ? 'Preparando a separação' : 'Carregando o detector de notas', 0);
-    const {tracks} = await runWorker('transcribe-worker', input, workProgress);
+    const {tracks, gpuFailed} = await runWorker('transcribe-worker', input, workProgress);
+    if (gpuFailed) { try { localStorage.setItem('demucs-avoid-gpu', '1'); } catch {} }
     duration ||= Math.max(...tracks.flatMap(t => t.events.map(e => e.time))) + 2;
     const title = $('song-title').value.trim() || video.title;
     const artist = $('song-artist').value.trim();

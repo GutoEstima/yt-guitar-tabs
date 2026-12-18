@@ -11,6 +11,7 @@ import {overlapShare, panProfile, partNames, splitByPan, stereoPlan} from './lib
 import {splitByRole} from './lib/roles.js';
 
 const ORT_URL = '/estudio/ort/ort.webgpu.min.mjs';
+let gpuFailed = false;
 
 async function useTensorflow(progress) {
   try { await tf.setBackend('webgl'); } catch { await tf.setBackend('cpu'); }
@@ -28,10 +29,21 @@ async function separateGuitars(data, progress) {
   const ort = await import(/* webpackIgnore: true */ ORT_URL);
   ort.env.wasm.wasmPaths = '/estudio/ort/';
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
-  const {session, provider} = await createSession(ort, data.modelUrl, message => progress(message, 0));
-  const label = provider === 'webgpu' ? 'Separando as guitarras do resto da banda' : 'Separando as guitarras do resto da banda (sem GPU, mais lento)';
-  const stem = await separateStem(ort, session, left, right, 'guitar', p => progress(label, p));
-  await session.release?.();
+  // A failed GPU start is expected on some computers: say so plainly and go on with the CPU.
+  let {session, provider} = await createSession(ort, data.modelUrl,
+    () => progress('Placa de vídeo indisponível; carregando o separador no processador (mais lento)', 0), {allowGpu: !data.avoidGpu});
+  let label = provider === 'webgpu' ? 'Separando as guitarras do resto da banda' : 'Separando as guitarras do resto da banda (sem GPU, mais lento)';
+  // A weak or busy GPU can be lost mid-run ("Device is lost"); continue on the CPU.
+  const recover = provider === 'webgpu' ? async error => {
+    console.warn('WebGPU falhou, continuando sem GPU', error);
+    try { await session.release?.(); } catch {}
+    ({session} = await createSession(ort, data.modelUrl, () => {}, {allowGpu: false}));
+    gpuFailed = true;
+    label = 'A placa de vídeo falhou; continuando sem GPU (mais lento)';
+    return session;
+  } : null;
+  const stem = await separateStem(ort, session, left, right, 'guitar', p => progress(label, p), recover);
+  try { await stem.session.release?.(); } catch {}
   progress('Procurando as guitarras no estéreo', 1);
   const centers = stereoPlan(panProfile(stem.left, stem.right, 44100));
   if (centers) {
@@ -79,7 +91,7 @@ self.onmessage = async ({data}) => {
     }
     progress('Escolhendo cordas e trastes', 1);
     const tracks = keep.map(p => ({name: p.name, events: notesToEvents(p.set, data.tuning)}));
-    self.postMessage({type: 'done', result: {tracks, method, backend: tf.getBackend()}});
+    self.postMessage({type: 'done', result: {tracks, method, backend: tf.getBackend(), gpuFailed}});
   } catch (error) {
     self.postMessage({type: 'error', message: error.message || String(error)});
   }
